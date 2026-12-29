@@ -15,6 +15,7 @@ import {
 import { applyGateOutcome, applyReviewFindings, detectGates } from "./workflow.ts";
 import { validatePlanFile } from "./plan.ts";
 import { detectStacks, formatGotchas, loadGotchas } from "./gotchas.ts";
+import { filterModels, nextStepHint } from "./models.ts";
 
 function task(id: string, dependsOn: string[] = []): TaskState {
 	return {
@@ -181,6 +182,22 @@ export default async function runSprintWorkflowTests(): Promise<void> {
 	} finally {
 		await rm(gotchaDir, { recursive: true, force: true });
 	}
+
+	const models = [
+		{ provider: "llama-swap", id: "qwen4-q6kxl" },
+		{ provider: "llama-swap", id: "qwen38" },
+		{ provider: "radiance", id: "qwen4" },
+	];
+	assert.equal(filterModels(models, "").length, 3);
+	assert.deepEqual(filterModels(models, "qwen").map((m) => m.id), ["qwen4-q6kxl", "qwen38", "qwen4"]);
+	assert.deepEqual(filterModels(models, "q6").map((m) => m.id), ["qwen4-q6kxl"]);
+	assert.deepEqual(filterModels(models, "radiance").map((m) => m.id), ["qwen4"]);
+	assert.equal(filterModels(models, "nope").length, 0);
+	const hintState = stateWith(task("task-9"));
+	hintState.phase = "execution";
+	assert.equal(nextStepHint(hintState), "next: execute task-9 — task-9");
+	hintState.phase = "review";
+	assert.equal(nextStepHint(hintState), "next: review task-9 — task-9");
 
 	console.log("sprint workflow tests passed");
 }

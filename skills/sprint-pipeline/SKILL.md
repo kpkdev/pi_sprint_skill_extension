@@ -25,6 +25,8 @@ The artifact directory is user-selected. If omitted, it defaults to `.pi/sprints
 
 All commands accept an optional state path (for example `/sprint next path/to/state.json`); without one, the active or most recently initialized sprint is used.
 
+The model chooser accepts typed text to filter models by name. When a step finishes (approve, `advance=true`, or gates), the chooser for the next step appears automatically with a one-line description of that step in its title; `/sprint next` still works manually.
+
 ## Source of truth
 
 `state.json` is authoritative for resume and orchestration. Markdown files are the human-readable plan and history; do not treat them as a substitute for state. Always call `sprint_get_state` before updating state.

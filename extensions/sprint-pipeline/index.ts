@@ -26,6 +26,7 @@ import {
 import { applyGateOutcome, applyReviewFindings, detectGates, type GateOutcome } from "./workflow.ts";
 import { validatePlanFile } from "./plan.ts";
 import { formatGotchas, loadGotchas } from "./gotchas.ts";
+import { filterModels, nextStepHint } from "./models.ts";
 
 const ACTIVE_ENTRY = "sprint-pipeline-active";
 const DEFAULT_TIMEOUT_MS = 300_000;
@@ -134,8 +135,9 @@ function phaseInstructions(state: SprintState, statePath: string): string {
 	}
 }
 
-async function selectModel(pi: ExtensionAPI, ctx: ExtensionContext, phase: string, requested?: string): Promise<boolean> {
+async function selectModel(pi: ExtensionAPI, ctx: ExtensionContext, phase: string, requested?: string, hint?: string): Promise<boolean> {
 	const available = ctx.modelRegistry.getAvailable();
+	const title = `Sprint ${phase}: choose a model${hint ? ` — ${hint}` : ""}`;
 	if (requested) {
 		const model = available.find((candidate) => `${candidate.provider}/${candidate.id}` === requested);
 		if (!model) {
@@ -151,13 +153,23 @@ async function selectModel(pi: ExtensionAPI, ctx: ExtensionContext, phase: strin
 		ctx.ui.notify("No models are available", "error");
 		return false;
 	}
-	const labels = available.map((model) => `${model.provider}/${model.id}`);
-	const choice = await ctx.ui.select(`Sprint ${phase}: choose a model`, labels);
-	if (!choice) return false;
-	const model = available.find((candidate) => `${candidate.provider}/${candidate.id}` === choice);
-	if (!model) return false;
+	const query = await ctx.ui.input(title, "Type to filter models (empty = full list)");
+	if (query === undefined) return false;
+	const matches = filterModels(available, query);
+	if (matches.length === 0) {
+		ctx.ui.notify(`No models match "${query.trim()}"`, "error");
+		return false;
+	}
+	let model = matches[0];
+	if (matches.length > 1) {
+		const choice = await ctx.ui.select(title, matches.map((candidate) => `${candidate.provider}/${candidate.id}`));
+		if (!choice) return false;
+		const selected = matches.find((candidate) => `${candidate.provider}/${candidate.id}` === choice);
+		if (!selected) return false;
+		model = selected;
+	}
 	const success = await pi.setModel(model);
-	if (!success) ctx.ui.notify(`No authentication for ${choice}`, "error");
+	if (!success) ctx.ui.notify(`No authentication for ${model.provider}/${model.id}`, "error");
 	return success;
 }
 
@@ -174,7 +186,7 @@ async function startNextPhase(
 		ctx.ui.notify(`Sprint phase is ${state.phase}; no automatic handoff.`, "warning");
 		return false;
 	}
-	if (!(await selectModel(pi, ctx, state.phase))) return false;
+	if (!(await selectModel(pi, ctx, state.phase, undefined, nextStepHint(state)))) return false;
 	const instructions = phaseInstructions(state, path) + formatGotchas(loadGotchas(ctx.cwd));
 	pi.sendUserMessage(instructions, delivery ? { deliverAs: delivery } : undefined);
 	return true;
@@ -554,6 +566,10 @@ export default function sprintPipeline(pi: ExtensionAPI): void {
 			const errors = validateState(state, original);
 			if (errors.length > 0) return stateError(original, errors.join("; "));
 			await writeState(path, state);
+			if (params.advance || state.phase !== original.phase) {
+				// Auto-finish: present the model chooser for the next step, described in its title.
+				await startNextPhase(pi, ctx, undefined, "followUp");
+			}
 			return { content: [{ type: "text", text: JSON.stringify(state, null, 2) }], details: { state } };
 		},
 	});
