@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Pi sprint pipeline state",
+  "type": "object",
+  "required": ["schemaVersion", "feature", "artifactDir", "piSessionId", "phase", "maxAttempts", "defaultTimeoutMs", "planFile", "epicsFile", "epics", "tasks", "gates", "gateRuns", "history"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "feature": { "type": "string" },
+    "artifactDir": { "type": "string" },
+    "piSessionId": { "type": "string" },
+    "phase": { "enum": ["plan", "epic-split", "execution", "gate-fix", "review", "complete", "blocked"] },
+    "currentEpicId": { "type": ["string", "null"] },
+    "currentTaskId": { "type": ["string", "null"] },
+    "maxAttempts": { "type": "integer", "minimum": 1 },
+    "defaultTimeoutMs": { "type": "integer", "minimum": 1 },
+    "planFile": { "type": "string" },
+    "epicsFile": { "type": "string" },
+    "epics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "order", "title", "intent", "goals", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "order": { "type": "integer" },
+          "title": { "type": "string" },
+          "intent": { "type": "string" },
+          "goals": { "type": "array", "items": { "type": "string" } },
+          "status": { "enum": ["pending", "active", "complete"] }
+        }
+      }
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "epicId", "order", "title", "dependsOn", "acceptanceCriteria", "status", "gateStatus", "reviewStatus", "attempts"],
+        "properties": {
+          "id": { "type": "string" },
+          "epicId": { "type": "string" },
+          "order": { "type": "integer" },
+          "title": { "type": "string" },
+          "dependsOn": { "type": "array", "items": { "type": "string" } },
+          "acceptanceCriteria": { "type": "array", "items": { "type": "string" } },
+          "status": { "enum": ["pending", "active", "gate-fix", "review", "complete", "blocked"] },
+          "gateStatus": { "enum": ["pending", "passed", "failed", "skipped"] },
+          "reviewStatus": { "enum": ["pending", "findings", "signed-off", "blocked"] },
+          "attempts": {
+            "type": "object",
+            "required": ["gates", "reviews"],
+            "properties": {
+              "gates": { "type": "integer", "minimum": 0 },
+              "reviews": { "type": "integer", "minimum": 0 }
+            }
+          },
+          "executionFile": { "type": "string" },
+          "gateFixFile": { "type": "string" },
+          "reviewFindingsFile": { "type": "string" }
+        }
+      }
+    },
+    "gates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "command", "scope", "expectedExitCode"],
+        "properties": {
+          "id": { "type": "string" },
+          "command": { "type": "string" },
+          "scope": { "enum": ["task", "project"] },
+          "timeoutMs": { "type": "integer", "minimum": 1 },
+          "expectedExitCode": { "type": "integer" },
+          "description": { "type": "string" }
+        }
+      }
+    },
+    "gateRuns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["taskId", "gateId", "attempt", "exitCode", "outputFile", "timestamp"],
+        "properties": {
+          "taskId": { "type": "string" },
+          "gateId": { "type": "string" },
+          "attempt": { "type": "integer", "minimum": 1 },
+          "exitCode": { "type": "integer" },
+          "outputFile": { "type": "string" },
+          "timestamp": { "type": "string" }
+        }
+      }
+    },
+    "history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["timestamp", "phase", "note"],
+        "properties": {
+          "timestamp": { "type": "string" },
+          "phase": { "type": "string" },
+          "taskId": { "type": "string" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "createdAt": { "type": "string" },
+    "updatedAt": { "type": "string" }
+  }
+}
