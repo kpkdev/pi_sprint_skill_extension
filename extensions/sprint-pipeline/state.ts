@@ -119,7 +119,7 @@ export function createInitialState(feature: string, artifactDir: string, piSessi
 		currentEpicId: null,
 		currentTaskId: null,
 		maxAttempts: 2,
-		defaultTimeoutMs: 300_000,
+		defaultTimeoutMs: 30_000,
 		planFile: `${feature}_plan.md`,
 		epicsFile: `${feature}_epics.md`,
 		epics: [],

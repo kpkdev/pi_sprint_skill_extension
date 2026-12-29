@@ -75,7 +75,7 @@ Example graph:
       "command": "npm run build",
       "scope": "project",
       "expectedExitCode": 0,
-      "timeoutMs": 300000
+      "timeoutMs": 30000
     },
     {
       "id": "test",
@@ -122,7 +122,7 @@ This moves `epic-split → execution` and selects the first task whose dependenc
 /sprint next
 ```
 
-The agent implements only the current task. After implementation it calls `sprint_run_gates`. Pi asks before running each command, saves output logs, and updates the phase:
+The agent implements only the current task. After implementation it calls `sprint_run_gates`. Gates run automatically with a 30 s default timeout, save output logs, and update the phase; if a gate fails, you are offered a one-by-one rerun with a custom timeout per gate. The phase then becomes:
 
 - all gates pass → `review`
 - a gate fails → `gate-fix`

@@ -22,6 +22,7 @@ import {
 	writeState,
 	type GateDefinition,
 	type SprintState,
+	type TaskState,
 } from "./state.ts";
 import { applyGateOutcome, applyReviewFindings, detectGates, type GateOutcome } from "./workflow.ts";
 import { validatePlanFile } from "./plan.ts";
@@ -29,7 +30,7 @@ import { formatGotchas, loadGotchas } from "./gotchas.ts";
 import { filterModels, nextStepHint } from "./models.ts";
 
 const ACTIVE_ENTRY = "sprint-pipeline-active";
-const DEFAULT_TIMEOUT_MS = 300_000;
+const DEFAULT_TIMEOUT_MS = 30_000;
 let activeStatePath: string | undefined;
 
 const EpicSchema = Type.Object({
@@ -139,13 +140,18 @@ async function selectModel(pi: ExtensionAPI, ctx: ExtensionContext, phase: strin
 	const available = ctx.modelRegistry.getAvailable();
 	const title = `Sprint ${phase}: choose a model${hint ? ` — ${hint}` : ""}`;
 	if (requested) {
-		const model = available.find((candidate) => `${candidate.provider}/${candidate.id}` === requested);
+		const exact = available.find((candidate) => `${candidate.provider}/${candidate.id}` === requested);
+		const matches = exact ? [exact] : filterModels(available, requested);
+		const model = exact ?? (matches.length === 1 ? matches[0] : undefined);
 		if (!model) {
-			ctx.ui.notify(`Model not found: ${requested}`, "error");
+			ctx.ui.notify(
+				matches.length > 1 ? `Ambiguous model "${requested}": ${matches.map((m) => `${m.provider}/${m.id}`).join(", ")}` : `Model not found: ${requested}`,
+				"error",
+			);
 			return false;
 		}
 		const success = await pi.setModel(model);
-		if (!success) ctx.ui.notify(`No authentication for ${requested}`, "error");
+		if (!success) ctx.ui.notify(`No authentication for ${model.provider}/${model.id}`, "error");
 		return success;
 	}
 	if (!ctx.hasUI) return true;
@@ -153,23 +159,13 @@ async function selectModel(pi: ExtensionAPI, ctx: ExtensionContext, phase: strin
 		ctx.ui.notify("No models are available", "error");
 		return false;
 	}
-	const query = await ctx.ui.input(title, "Type to filter models (empty = full list)");
-	if (query === undefined) return false;
-	const matches = filterModels(available, query);
-	if (matches.length === 0) {
-		ctx.ui.notify(`No models match "${query.trim()}"`, "error");
-		return false;
-	}
-	let model = matches[0];
-	if (matches.length > 1) {
-		const choice = await ctx.ui.select(title, matches.map((candidate) => `${candidate.provider}/${candidate.id}`));
-		if (!choice) return false;
-		const selected = matches.find((candidate) => `${candidate.provider}/${candidate.id}` === choice);
-		if (!selected) return false;
-		model = selected;
-	}
+	// One prompt: pi's select lists all models and filters as the user types; Enter selects.
+	const choice = await ctx.ui.select(title, available.map((model) => `${model.provider}/${model.id}`));
+	if (!choice) return false;
+	const model = available.find((candidate) => `${candidate.provider}/${candidate.id}` === choice);
+	if (!model) return false;
 	const success = await pi.setModel(model);
-	if (!success) ctx.ui.notify(`No authentication for ${model.provider}/${model.id}`, "error");
+	if (!success) ctx.ui.notify(`No authentication for ${choice}`, "error");
 	return success;
 }
 
@@ -198,29 +194,35 @@ interface GateRunResult {
 	error?: string;
 }
 
-async function runGates(pi: ExtensionAPI, ctx: ExtensionContext, explicitPath?: string): Promise<GateRunResult> {
-	const loaded = await loadState(ctx, explicitPath);
-	if (!loaded) return { ranAny: false, error: "No sprint state found" };
-	const { path, state } = loaded;
-	const task = state.currentTaskId ? taskById(state, state.currentTaskId) : undefined;
-	if (!task) return { ranAny: false, error: "Gates require a current task" };
-	if (state.gates.length === 0) return { ranAny: false, error: "No gates are defined" };
-	if (!ctx.hasUI) return { ranAny: false, error: "Gate execution requires interactive confirmation" };
+interface GateBatchOptions {
+	/** Interactive batches ask before each gate and let the user set a custom timeout. */
+	interactive: boolean;
+}
 
+async function runGateBatch(
+	pi: ExtensionAPI,
+	ctx: ExtensionContext,
+	state: SprintState,
+	path: string,
+	task: TaskState,
+	options: GateBatchOptions,
+): Promise<GateOutcome | undefined> {
 	const attempt = task.attempts.gates + 1;
 	let ranAny = false;
 	for (const gate of state.gates) {
-		const defaultTimeoutMs = gate.timeoutMs ?? state.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS;
-		const confirmed = await ctx.ui.confirm(
-			"Sprint gate",
-			`Run "${gate.command}"?\nScope: ${gate.scope}; expected exit code: ${gate.expectedExitCode}; default timeout: ${defaultTimeoutMs} ms.`,
-		);
-		if (!confirmed) continue;
-		let timeoutMs = defaultTimeoutMs;
-		const timeoutInput = await ctx.ui.input("Sprint gate timeout", `Timeout in ms (default ${defaultTimeoutMs})`);
-		if (timeoutInput !== undefined) {
-			const parsed = Number.parseInt(timeoutInput.trim(), 10);
-			if (Number.isInteger(parsed) && parsed > 0) timeoutMs = parsed;
+		let timeoutMs = gate.timeoutMs ?? (options.interactive ? state.defaultTimeoutMs ?? DEFAULT_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+		if (options.interactive) {
+			if (!ctx.hasUI) continue;
+			const confirmed = await ctx.ui.confirm(
+				"Sprint gate",
+				`Run "${gate.command}"?\nScope: ${gate.scope}; expected exit code: ${gate.expectedExitCode}; default timeout: ${timeoutMs} ms.`,
+			);
+			if (!confirmed) continue;
+			const timeoutInput = await ctx.ui.input("Sprint gate timeout", `Timeout in ms (default ${timeoutMs})`);
+			if (timeoutInput !== undefined) {
+				const parsed = Number.parseInt(timeoutInput.trim(), 10);
+				if (Number.isInteger(parsed) && parsed > 0) timeoutMs = parsed;
+			}
 		}
 		ranAny = true;
 		const shell = process.platform === "win32" ? "cmd" : "sh";
@@ -244,12 +246,42 @@ async function runGates(pi: ExtensionAPI, ctx: ExtensionContext, explicitPath?: 
 		);
 		state.gateRuns.push({ taskId: task.id, gateId: gate.id, attempt, exitCode, outputFile: outputName, timestamp: new Date().toISOString() });
 	}
-	if (!ranAny) return { ranAny: false };
-	const outcome = applyGateOutcome(state, task, ranAny);
+	if (!ranAny) return undefined;
+	const outcome = applyGateOutcome(state, task, true);
 	await writeState(path, state);
+	return outcome;
+}
+
+async function runGates(pi: ExtensionAPI, ctx: ExtensionContext, explicitPath?: string): Promise<GateRunResult> {
+	const loaded = await loadState(ctx, explicitPath);
+	if (!loaded) return { ranAny: false, error: "No sprint state found" };
+	const { path, state } = loaded;
+	const task = state.currentTaskId ? taskById(state, state.currentTaskId) : undefined;
+	if (!task) return { ranAny: false, error: "Gates require a current task" };
+	if (state.gates.length === 0) return { ranAny: false, error: "No gates are defined" };
+
+	// Gates auto-run with the default timeout; on failure offer a one-by-one rerun with custom timeouts.
+	let outcome = await runGateBatch(pi, ctx, state, path, task, { interactive: false });
+	if (outcome && !outcome.allPassed && ctx.hasUI) {
+		const attempt = task.attempts.gates;
+		const failedIds = state.gates
+			.filter((gate) => {
+				const run = state.gateRuns.find((r) => r.taskId === task.id && r.attempt === attempt && r.gateId === gate.id);
+				return !run || run.exitCode !== gate.expectedExitCode;
+			})
+			.map((gate) => gate.id);
+		const retry = await ctx.ui.confirm(
+			"Sprint gates",
+			`Gate(s) failed with the automatic ${DEFAULT_TIMEOUT_MS / 1000}s timeout: ${failedIds.join(", ")}. Rerun the gates one by one with a custom timeout?`,
+		);
+		if (retry) {
+			outcome = (await runGateBatch(pi, ctx, state, path, task, { interactive: true })) ?? outcome;
+		}
+	}
+	if (!outcome) return { ranAny: false };
 	ctx.ui.notify(
-		outcome?.allPassed ? `Gates passed for ${task.id}; review is next.` : `Gates failed for ${task.id}; phase is ${state.phase}.`,
-		outcome?.allPassed ? "info" : "warning",
+		outcome.allPassed ? `Gates passed for ${task.id}; review is next.` : `Gates failed for ${task.id}; phase is ${state.phase}.`,
+		outcome.allPassed ? "info" : "warning",
 	);
 	return { ranAny: true, outcome };
 }

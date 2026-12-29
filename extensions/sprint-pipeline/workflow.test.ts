@@ -188,6 +188,7 @@ export default async function runSprintWorkflowTests(): Promise<void> {
 		{ provider: "llama-swap", id: "qwen38" },
 		{ provider: "radiance", id: "qwen4" },
 	];
+	assert.equal(createInitialState("t", "/tmp", "s").defaultTimeoutMs, 30_000);
 	assert.equal(filterModels(models, "").length, 3);
 	assert.deepEqual(filterModels(models, "qwen").map((m) => m.id), ["qwen4-q6kxl", "qwen38", "qwen4"]);
 	assert.deepEqual(filterModels(models, "q6").map((m) => m.id), ["qwen4-q6kxl"]);
