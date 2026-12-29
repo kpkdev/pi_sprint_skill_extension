@@ -25,6 +25,7 @@ import {
 } from "./state.ts";
 import { applyGateOutcome, applyReviewFindings, detectGates, type GateOutcome } from "./workflow.ts";
 import { validatePlanFile } from "./plan.ts";
+import { formatGotchas, loadGotchas } from "./gotchas.ts";
 
 const ACTIVE_ENTRY = "sprint-pipeline-active";
 const DEFAULT_TIMEOUT_MS = 300_000;
@@ -174,7 +175,8 @@ async function startNextPhase(
 		return false;
 	}
 	if (!(await selectModel(pi, ctx, state.phase))) return false;
-	pi.sendUserMessage(phaseInstructions(state, path), delivery ? { deliverAs: delivery } : undefined);
+	const instructions = phaseInstructions(state, path) + formatGotchas(loadGotchas(ctx.cwd));
+	pi.sendUserMessage(instructions, delivery ? { deliverAs: delivery } : undefined);
 	return true;
 }
 

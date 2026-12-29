@@ -39,6 +39,8 @@ The state includes the Pi session ID, current phase, current epic/task, ordered 
 4. **Gate fix:** if a gate fails, write `<task>_gate_fixes.md` with the errors, diagnosis, and fix plan. Preserve approved scope and acceptance criteria. Return to execution and call `sprint_run_gates` to confirm and re-run the gates. The maximum is two total gate attempts; after the second failed attempt, stop as blocked and ask the user.
 5. **Review:** write `<task>_review_findings.md` with severity, location, proposed fix, and resolution. Findings return the task to execution; the review attempt limit is two, and after the second findings round the task is blocked — stop and ask the user. A clean review signs off; mark the task complete with `advance=true` and continue to the next ready task.
 
+Phase instructions may include recalled project gotchas from the shared gotchas database (`~/.pi/agent/gotchas.db`, populated by the project-gotchas extension) when it is present. This is optional: the sprint workflow works fully without it. When gotchas are shown, treat them as known pitfalls for this project and stack — follow them unless the user says otherwise.
+
 Do not silently change the approved plan, acceptance criteria, dependencies, or gates to make a step pass. If the approach needs to change, stop and ask the user.
 
 ## State updates

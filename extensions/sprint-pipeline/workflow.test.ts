@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
 	advanceToNextTask,
 	canTransition,
@@ -13,6 +14,7 @@ import {
 } from "./state.ts";
 import { applyGateOutcome, applyReviewFindings, detectGates } from "./workflow.ts";
 import { validatePlanFile } from "./plan.ts";
+import { detectStacks, formatGotchas, loadGotchas } from "./gotchas.ts";
 
 function task(id: string, dependsOn: string[] = []): TaskState {
 	return {
@@ -154,6 +156,30 @@ export default async function runSprintWorkflowTests(): Promise<void> {
 		assert.deepEqual(withParagraph.errors, []);
 	} finally {
 		await rm(planDirectory, { recursive: true, force: true });
+	}
+
+	const gotchaDir = await mkdtemp(join(tmpdir(), "sprint-gotchas-"));
+	try {
+		await writeFile(join(gotchaDir, "package.json"), "{}");
+		assert.deepEqual(detectStacks(gotchaDir), ["node"]);
+		const dbPath = join(gotchaDir, "gotchas.db");
+		const db = new DatabaseSync(dbPath);
+		db.exec("CREATE TABLE projects (id INTEGER PRIMARY KEY, path TEXT UNIQUE, slug TEXT, last_seen TEXT)");
+		db.exec("CREATE TABLE gotchas (id INTEGER PRIMARY KEY, project_id INTEGER, stack TEXT, platform TEXT, text TEXT, norm_hash TEXT, source TEXT, created_at TEXT)");
+		db.prepare("INSERT INTO projects (path, slug, last_seen) VALUES (?, 'x', 't')").run(gotchaDir);
+		const add = db.prepare("INSERT INTO gotchas (project_id, stack, platform, text, norm_hash, source, created_at) VALUES (?, ?, ?, ?, ?, 'manual', 't')");
+		add.run(1, "node", "any", "Project node gotcha", "h1");
+		add.run(null, "any", "any", "Global any gotcha", "h2");
+		add.run(null, "python", "any", "Global python gotcha", "h3");
+		add.run(null, "any", "win32", "Windows-only gotcha", "h4");
+		db.close();
+		const gotchas = loadGotchas(gotchaDir, dbPath);
+		assert.deepEqual(gotchas.map((g) => g.text).sort(), ["Global any gotcha", "Project node gotcha"]);
+		assert.equal(formatGotchas([]), "");
+		assert.ok(formatGotchas(gotchas).includes("[project] [node/any] Project node gotcha"));
+		assert.deepEqual(loadGotchas(gotchaDir, join(gotchaDir, "missing.db")), []);
+	} finally {
+		await rm(gotchaDir, { recursive: true, force: true });
 	}
 
 	console.log("sprint workflow tests passed");
