@@ -15,6 +15,7 @@ import {
 import { applyGateOutcome, applyReviewFindings, detectGates } from "./workflow.ts";
 import { validatePlanFile } from "./plan.ts";
 import { detectStacks, formatGotchas, loadGotchas } from "./gotchas.ts";
+import { formatMemories, loadMemories } from "./memories.ts";
 import { filterModels, nextStepHint } from "./models.ts";
 
 function task(id: string, dependsOn: string[] = []): TaskState {
@@ -199,6 +200,29 @@ export default async function runSprintWorkflowTests(): Promise<void> {
 	assert.equal(nextStepHint(hintState), "next: execute task-9 — task-9");
 	hintState.phase = "review";
 	assert.equal(nextStepHint(hintState), "next: review task-9 — task-9");
+
+	const memoryDir = await mkdtemp(join(tmpdir(), "sprint-memory-"));
+	try {
+		const dbPath = join(memoryDir, "memory.db");
+		const db = new DatabaseSync(dbPath);
+		db.exec("CREATE TABLE projects (id INTEGER PRIMARY KEY, path TEXT UNIQUE, slug TEXT, last_seen INTEGER)");
+		db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, project_id INTEGER, kind TEXT, text TEXT, tags TEXT, norm_hash TEXT, created_at INTEGER, reviewed_at INTEGER NULL)");
+		db.prepare("INSERT INTO projects (path, slug, last_seen) VALUES (?, 'm', 0)").run(memoryDir);
+		const addMemory = db.prepare("INSERT INTO memories (project_id, kind, text, tags, norm_hash, created_at, reviewed_at) VALUES (?, ?, ?, '[]', ?, ?, NULL)");
+		addMemory.run(1, "preference", "Project memory", "h1", 1);
+		addMemory.run(null, "fact", "Global memory", "h2", 2);
+		addMemory.run(null, "fact", "Old global memory", "h3", 0);
+		db.close();
+		const memories = loadMemories(memoryDir, dbPath, 2);
+		assert.deepEqual(memories.map((m) => m.text), ["Global memory", "Project memory"]);
+		assert.equal(memories[0].scope, "global");
+		assert.equal(memories[1].scope, "project");
+		assert.ok(formatMemories(memories).includes("[global] [fact] Global memory"));
+		assert.equal(formatMemories([]), "");
+		assert.deepEqual(loadMemories(memoryDir, join(memoryDir, "missing.db")), []);
+	} finally {
+		await rm(memoryDir, { recursive: true, force: true });
+	}
 
 	console.log("sprint workflow tests passed");
 }

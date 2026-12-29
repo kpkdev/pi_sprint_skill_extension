@@ -27,6 +27,7 @@ import {
 import { applyGateOutcome, applyReviewFindings, detectGates, type GateOutcome } from "./workflow.ts";
 import { validatePlanFile } from "./plan.ts";
 import { formatGotchas, loadGotchas } from "./gotchas.ts";
+import { formatMemories, loadMemories } from "./memories.ts";
 import { filterModels, nextStepHint } from "./models.ts";
 
 const ACTIVE_ENTRY = "sprint-pipeline-active";
@@ -183,7 +184,7 @@ async function startNextPhase(
 		return false;
 	}
 	if (!(await selectModel(pi, ctx, state.phase, undefined, nextStepHint(state)))) return false;
-	const instructions = phaseInstructions(state, path) + formatGotchas(loadGotchas(ctx.cwd));
+	const instructions = phaseInstructions(state, path) + formatGotchas(loadGotchas(ctx.cwd)) + formatMemories(loadMemories(ctx.cwd));
 	pi.sendUserMessage(instructions, delivery ? { deliverAs: delivery } : undefined);
 	return true;
 }
